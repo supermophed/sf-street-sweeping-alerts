@@ -1,20 +1,73 @@
-const twilio = require('twilio');
-const config = require('../config/twilio');
 const logger = require('../utils/logger');
+require('dotenv').config();
 
 class SMSService {
   constructor() {
-    this.devMode = config.devMode;
+    this.provider = process.env.SMS_PROVIDER || 'aws';
+    this.devMode = process.env.DEV_MODE === 'true';
 
-    if (!this.devMode) {
-      // Only initialize Twilio client in production mode
-      if (!config.accountSid || !config.authToken || !config.phoneNumber) {
-        logger.warn('Twilio credentials not configured. Running in dev mode.');
+    if (this.devMode) {
+      logger.info('SMS Service running in DEV MODE - messages will be logged, not sent');
+      return;
+    }
+
+    // Initialize the appropriate provider
+    if (this.provider === 'twilio') {
+      this.initializeTwilio();
+    } else if (this.provider === 'aws') {
+      this.initializeAWS();
+    } else {
+      logger.warn(`Unknown SMS provider: ${this.provider}. Falling back to dev mode.`);
+      this.devMode = true;
+    }
+  }
+
+  initializeTwilio() {
+    const twilio = require('twilio');
+    const accountSid = process.env.TWILIO_ACCOUNT_SID;
+    const authToken = process.env.TWILIO_AUTH_TOKEN;
+    const phoneNumber = process.env.TWILIO_PHONE_NUMBER;
+
+    if (!accountSid || !authToken || !phoneNumber) {
+      logger.warn('Twilio credentials not configured. Running in dev mode.');
+      this.devMode = true;
+      return;
+    }
+
+    this.twilioClient = twilio(accountSid, authToken);
+    this.fromNumber = phoneNumber;
+    logger.info('SMS Service initialized with Twilio');
+  }
+
+  initializeAWS() {
+    try {
+      const { SNSClient } = require('@aws-sdk/client-sns');
+
+      const region = process.env.AWS_REGION || 'us-west-2';
+      const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
+      const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
+
+      if (!accessKeyId || !secretAccessKey) {
+        logger.warn('AWS credentials not configured. Running in dev mode.');
         this.devMode = true;
-      } else {
-        this.client = twilio(config.accountSid, config.authToken);
-        this.fromNumber = config.phoneNumber;
+        return;
       }
+
+      this.snsClient = new SNSClient({
+        region,
+        credentials: {
+          accessKeyId,
+          secretAccessKey
+        }
+      });
+
+      this.awsRegion = region;
+      this.awsSenderId = process.env.AWS_SNS_SENDER_ID || 'StreetSweep';
+      logger.info(`SMS Service initialized with AWS SNS (region: ${region})`);
+    } catch (error) {
+      logger.error('Failed to initialize AWS SNS. Install @aws-sdk/client-sns:', error.message);
+      logger.warn('Falling back to dev mode. Run: npm install @aws-sdk/client-sns');
+      this.devMode = true;
     }
   }
 
@@ -22,7 +75,7 @@ class SMSService {
    * Send SMS message
    * @param {string} toNumber - Recipient phone number (E.164 format)
    * @param {string} message - Message text
-   * @returns {Promise<string>} - Twilio message SID (or fake ID in dev mode)
+   * @returns {Promise<string>} - Message ID (or fake ID in dev mode)
    */
   async sendSMS(toNumber, message) {
     // Development mode: just log the message
@@ -32,18 +85,62 @@ class SMSService {
       return `dev_${Date.now()}`;
     }
 
-    // Production mode: actually send via Twilio
+    // Send via the configured provider
+    if (this.provider === 'twilio') {
+      return await this.sendViaTwilio(toNumber, message);
+    } else if (this.provider === 'aws') {
+      return await this.sendViaAWS(toNumber, message);
+    }
+  }
+
+  /**
+   * Send SMS via Twilio
+   */
+  async sendViaTwilio(toNumber, message) {
     try {
-      const result = await this.client.messages.create({
+      const result = await this.twilioClient.messages.create({
         body: message,
         from: this.fromNumber,
         to: toNumber
       });
 
-      logger.info(`SMS sent to ${toNumber}: ${result.sid}`);
+      logger.info(`[Twilio] SMS sent to ${toNumber}: ${result.sid}`);
       return result.sid;
     } catch (error) {
-      logger.error(`Failed to send SMS to ${toNumber}:`, error);
+      logger.error(`[Twilio] Failed to send SMS to ${toNumber}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Send SMS via AWS SNS
+   */
+  async sendViaAWS(toNumber, message) {
+    try {
+      const { PublishCommand } = require('@aws-sdk/client-sns');
+
+      const params = {
+        Message: message,
+        PhoneNumber: toNumber,
+        MessageAttributes: {
+          'AWS.SNS.SMS.SenderID': {
+            DataType: 'String',
+            StringValue: this.awsSenderId
+          },
+          'AWS.SNS.SMS.SMSType': {
+            DataType: 'String',
+            StringValue: 'Transactional' // Transactional = high priority, more reliable
+          }
+        }
+      };
+
+      const command = new PublishCommand(params);
+      const result = await this.snsClient.send(command);
+
+      logger.info(`[AWS SNS] SMS sent to ${toNumber}: ${result.MessageId}`);
+      return result.MessageId;
+    } catch (error) {
+      logger.error(`[AWS SNS] Failed to send SMS to ${toNumber}:`, error);
       throw error;
     }
   }
