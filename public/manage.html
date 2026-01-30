@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Manage Alerts - SF Street Sweeping</title>
+    <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🧹 Manage Your Alerts</h1>
+            <p class="subtitle">Update preferences or view upcoming sweeping dates</p>
+        </header>
+
+        <main>
+            <div class="card">
+                <h2>Look Up Your Account</h2>
+
+                <form id="lookupForm">
+                    <div class="form-group">
+                        <label for="lookup-phone">Phone Number</label>
+                        <input
+                            type="tel"
+                            id="lookup-phone"
+                            name="phone_number"
+                            placeholder="+1 415-555-1234"
+                            required
+                        />
+                    </div>
+
+                    <button type="submit" class="btn btn-primary">Find My Account</button>
+                </form>
+
+                <div id="message" class="message"></div>
+            </div>
+
+            <div id="accountDetails" class="card" style="display: none;">
+                <h2>Your Account</h2>
+
+                <div class="account-info">
+                    <p><strong>Phone:</strong> <span id="account-phone"></span></p>
+                    <p><strong>Address:</strong> <span id="account-address"></span></p>
+                    <p><strong>Street:</strong> <span id="account-street"></span></p>
+                    <p><strong>Side:</strong> <span id="account-side"></span></p>
+                    <p><strong>Status:</strong> <span id="account-status"></span></p>
+                </div>
+
+                <h3>Upcoming Street Sweeping Dates</h3>
+                <div id="upcoming-dates" class="dates-list"></div>
+
+                <div class="action-buttons">
+                    <button id="pauseBtn" class="btn btn-secondary">Pause Notifications</button>
+                    <button id="resumeBtn" class="btn btn-secondary" style="display: none;">Resume Notifications</button>
+                    <button id="deleteBtn" class="btn btn-danger">Unsubscribe</button>
+                </div>
+            </div>
+
+            <div class="links">
+                <a href="/">← Back to registration</a>
+            </div>
+        </main>
+
+        <footer>
+            <p>&copy; 2026 SF Street Sweeping Alerts | MVP by Vina</p>
+        </footer>
+    </div>
+
+    <script src="/js/app.js"></script>
+    <script>
+        // Manage page specific logic
+        const lookupForm = document.getElementById('lookupForm');
+        const accountDetails = document.getElementById('accountDetails');
+        const messageDiv = document.getElementById('message');
+
+        let currentPhone = null;
+
+        lookupForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const phoneNumber = document.getElementById('lookup-phone').value;
+            currentPhone = phoneNumber;
+
+            try {
+                const response = await fetch(`/api/users/${encodeURIComponent(phoneNumber)}`);
+                const data = await response.json();
+
+                if (!response.ok) {
+                    showMessage(data.error || 'User not found', 'error');
+                    accountDetails.style.display = 'none';
+                    return;
+                }
+
+                // Show account details
+                document.getElementById('account-phone').textContent = data.user.phone_number;
+                document.getElementById('account-address').textContent = data.user.address;
+                document.getElementById('account-street').textContent = data.user.street_name;
+                document.getElementById('account-side').textContent = data.user.side;
+
+                const isPaused = data.user.notifications_paused;
+                document.getElementById('account-status').textContent = isPaused ? 'Paused' : 'Active';
+                document.getElementById('pauseBtn').style.display = isPaused ? 'none' : 'inline-block';
+                document.getElementById('resumeBtn').style.display = isPaused ? 'inline-block' : 'none';
+
+                // Show upcoming dates
+                const datesList = document.getElementById('upcoming-dates');
+                if (data.upcoming_sweeping_dates.length > 0) {
+                    datesList.innerHTML = data.upcoming_sweeping_dates
+                        .map(d => `<div class="date-item">
+                            <strong>${d.date}</strong> (${d.day}) - ${d.time} - ${d.side} side
+                        </div>`)
+                        .join('');
+                } else {
+                    datesList.innerHTML = '<p>No upcoming dates in the next 3 months.</p>';
+                }
+
+                accountDetails.style.display = 'block';
+                showMessage('Account found!', 'success');
+                lookupForm.style.display = 'none';
+
+            } catch (error) {
+                showMessage('Error looking up account. Please try again.', 'error');
+                console.error(error);
+            }
+        });
+
+        // Pause notifications
+        document.getElementById('pauseBtn').addEventListener('click', async () => {
+            if (!currentPhone) return;
+
+            try {
+                const response = await fetch(`/api/users/${encodeURIComponent(currentPhone)}/pause`, {
+                    method: 'POST'
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    showMessage('Notifications paused', 'success');
+                    document.getElementById('account-status').textContent = 'Paused';
+                    document.getElementById('pauseBtn').style.display = 'none';
+                    document.getElementById('resumeBtn').style.display = 'inline-block';
+                } else {
+                    showMessage(data.error || 'Error pausing notifications', 'error');
+                }
+            } catch (error) {
+                showMessage('Error pausing notifications', 'error');
+                console.error(error);
+            }
+        });
+
+        // Resume notifications
+        document.getElementById('resumeBtn').addEventListener('click', async () => {
+            if (!currentPhone) return;
+
+            try {
+                const response = await fetch(`/api/users/${encodeURIComponent(currentPhone)}/resume`, {
+                    method: 'POST'
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    showMessage('Notifications resumed', 'success');
+                    document.getElementById('account-status').textContent = 'Active';
+                    document.getElementById('pauseBtn').style.display = 'inline-block';
+                    document.getElementById('resumeBtn').style.display = 'none';
+                } else {
+                    showMessage(data.error || 'Error resuming notifications', 'error');
+                }
+            } catch (error) {
+                showMessage('Error resuming notifications', 'error');
+                console.error(error);
+            }
+        });
+
+        // Delete account
+        document.getElementById('deleteBtn').addEventListener('click', async () => {
+            if (!currentPhone) return;
+
+            if (!confirm('Are you sure you want to unsubscribe? This cannot be undone.')) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`/api/users/${encodeURIComponent(currentPhone)}`, {
+                    method: 'DELETE'
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    showMessage('Successfully unsubscribed', 'success');
+                    setTimeout(() => {
+                        window.location.href = '/';
+                    }, 2000);
+                } else {
+                    showMessage(data.error || 'Error unsubscribing', 'error');
+                }
+            } catch (error) {
+                showMessage('Error unsubscribing', 'error');
+                console.error(error);
+            }
+        });
+    </script>
+</body>
+</html>

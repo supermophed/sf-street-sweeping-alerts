@@ -1,0 +1,16 @@
+{
+  "name": "sf-street-sweeping-alerts",
+  "version": "1.0.0",
+  "description": "SMS notification system for SF street sweeping schedules",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "test": "echo \"Tests coming soon\" && exit 0",
+    "init-db": "node src/db/init.js",
+    "seed": "node src/db/seed.js"
+  },
+  "keywords": ["street-sweeping", "sms", "notifications", "san-francisco"],
+  "author": "Vina",
+  "license": "ISC"
+}
